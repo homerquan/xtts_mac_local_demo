@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Local TTS Demo</title>
+    <style>
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        margin: 0;
+        background: #f5f7fb;
+        color: #1e293b;
+      }
+      .wrap {
+        max-width: 860px;
+        margin: 40px auto;
+        padding: 24px;
+      }
+      .card {
+        background: white;
+        border-radius: 18px;
+        padding: 24px;
+        box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+      }
+      h1 {
+        margin-top: 0;
+        font-size: 30px;
+      }
+      p.sub {
+        margin-top: 8px;
+        color: #475569;
+      }
+      label {
+        display: block;
+        margin: 18px 0 8px;
+        font-weight: 600;
+      }
+      textarea,
+      select,
+      input[type="file"] {
+        width: 100%;
+        box-sizing: border-box;
+      }
+      textarea,
+      select {
+        border: 1px solid #cbd5e1;
+        border-radius: 12px;
+        padding: 12px;
+        font-size: 15px;
+        background: #fff;
+      }
+      textarea { min-height: 150px; resize: vertical; }
+      button {
+        margin-top: 22px;
+        border: 0;
+        border-radius: 12px;
+        padding: 12px 18px;
+        font-size: 15px;
+        font-weight: 700;
+        cursor: pointer;
+        background: #2563eb;
+        color: white;
+      }
+      button:disabled { opacity: 0.6; cursor: default; }
+      .row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+      }
+      .status, .result, .error {
+        margin-top: 18px;
+        padding: 14px;
+        border-radius: 12px;
+      }
+      .status { background: #eff6ff; }
+      .result { background: #ecfdf5; }
+      .error { background: #fef2f2; color: #991b1b; }
+      audio { width: 100%; margin-top: 10px; }
+      .muted { color: #64748b; font-size: 14px; }
+      .actions {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        flex-wrap: wrap;
+        margin-top: 12px;
+      }
+      button.play-btn {
+        margin-top: 0;
+        background: #0f766e;
+      }
+      button.play-btn.is-playing {
+        background: #b45309;
+      }
+      .result-note {
+        color: #166534;
+      }
+      @media (max-width: 700px) {
+        .row { grid-template-columns: 1fr; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="card">
+        <h1>Local TTS Demo</h1>
+        <p class="sub">Type text, generate speech, and use the play button to hear the generated voice.</p>
+
+        <div id="health" class="status">Checking runtime status...</div>
+
+        <form id="tts-form">
+          <label for="text">Text</label>
+          <textarea id="text" name="text" placeholder="Type something to speak...">Hello, this is a local XTTS test on my Mac.</textarea>
+
+          <div class="muted">This version uses a built-in English voice. No speaker audio is needed.</div>
+
+          <button id="submit-btn" type="submit">Generate speech</button>
+        </form>
+
+        <div id="message"></div>
+      </div>
+    </div>
+
+    <script>
+      const healthEl = document.getElementById("health");
+      const form = document.getElementById("tts-form");
+      const messageEl = document.getElementById("message");
+      const submitBtn = document.getElementById("submit-btn");
+      let generatedAudio = null;
+      let audioGeneration = 0;
+
+      async function loadHealth() {
+        try {
+          const res = await fetch('/api/health');
+          const data = await res.json();
+          healthEl.innerHTML = `
+            <strong>Device:</strong> ${data.device}<br>
+            <strong>MPS available:</strong> ${data.mps_available}<br>
+            <strong>Model loaded:</strong> ${data.model_loaded}<br>
+            <strong>Voice model:</strong> ${data.model_name}
+          `;
+        } catch (err) {
+          healthEl.className = 'error';
+          healthEl.textContent = 'Could not read runtime status.';
+        }
+      }
+
+      function stopPlayback() {
+        if (!generatedAudio) return;
+        generatedAudio.pause();
+        generatedAudio.currentTime = 0;
+        const playBtn = document.getElementById('play-btn');
+        if (playBtn) {
+          playBtn.textContent = 'Play voice';
+          playBtn.classList.remove('is-playing');
+        }
+      }
+
+      function attachAudio(url) {
+        audioGeneration += 1;
+        const generation = audioGeneration;
+
+        if (generatedAudio) {
+          generatedAudio.pause();
+          generatedAudio.removeAttribute('src');
+          generatedAudio.load();
+        }
+
+        const audioUrl = `${url}${url.includes('?') ? '&' : '?'}t=${Date.now()}`;
+        generatedAudio = new Audio();
+        generatedAudio.src = audioUrl;
+        generatedAudio.preload = 'auto';
+        generatedAudio.addEventListener('ended', () => {
+          if (generation !== audioGeneration) return;
+          const playBtn = document.getElementById('play-btn');
+          if (playBtn) {
+            playBtn.textContent = 'Play voice';
+            playBtn.classList.remove('is-playing');
+          }
+        });
+        generatedAudio.addEventListener('error', () => {
+          if (generation !== audioGeneration) return;
+          messageEl.className = 'error';
+          messageEl.textContent = 'Generated audio could not be loaded.';
+        });
+      }
+
+      async function togglePlayback() {
+        const playBtn = document.getElementById('play-btn');
+        if (!generatedAudio || !playBtn) return;
+        if (!generatedAudio.paused) {
+          stopPlayback();
+          return;
+        }
+        try {
+          await generatedAudio.play();
+          playBtn.textContent = 'Stop';
+          playBtn.classList.add('is-playing');
+        } catch (err) {
+          messageEl.className = 'error';
+          messageEl.textContent = 'Could not play the generated audio.';
+        }
+      }
+
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        stopPlayback();
+        messageEl.innerHTML = '';
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Generating...';
+
+        const formData = new FormData(form);
+        try {
+          const res = await fetch('/api/generate', {
+            method: 'POST',
+            body: formData,
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            throw new Error(data.detail || 'Generation failed');
+          }
+
+          attachAudio(data.audio_url);
+
+          messageEl.className = 'result';
+          messageEl.innerHTML = `
+            <div><strong>Done.</strong></div>
+            <div>Device: ${data.device}</div>
+            <div>Generation time: ${data.elapsed_seconds}s</div>
+            <div class="actions">
+              <button id="play-btn" class="play-btn" type="button">Play voice</button>
+              <span class="result-note">Click play to hear the generated voice.</span>
+            </div>
+          `;
+          document.getElementById('play-btn')?.addEventListener('click', togglePlayback);
+          await loadHealth();
+        } catch (err) {
+          messageEl.className = 'error';
+          messageEl.textContent = err.message;
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Generate speech';
+        }
+      });
+
+      loadHealth();
+    </script>
+  </body>
+</html>
